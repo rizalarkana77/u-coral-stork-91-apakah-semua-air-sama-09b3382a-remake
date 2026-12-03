@@ -1,40 +1,55 @@
-// Apakah semua air sama? - remake entry generator (Node 22, stdlib only).
-// Emits one Indonesian line to $MAKEFUN_OUTPUT_DIR/entry.txt, then checks
-// the competition gate itself: printable ASCII, 1-140 characters, exactly
-// one line with no newline, never whitespace-only, and finally reads the
-// file back to prove the bytes on disk match the line byte for byte.
+// One-line verdict generator for the make.fun contest "Apakah semua air sama?"
+// (remake). Runtime: Node 22, standard library only, no network access.
+//
+// Behaviour: materialise the verdict into $MAKEFUN_OUTPUT_DIR/entry.txt and
+// then audit the file against every contest rule before reporting success:
+//   - between 1 and 140 characters long
+//   - printable ASCII only (so byte count equals character count)
+//   - exactly one line, no line terminators anywhere
+//   - not blank / not whitespace-only
+//   - the bytes on disk equal the intended verdict exactly
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-const LINE =
+const VERDICT =
   "Tidak: H2O itu satu nama untuk banyak wajah: air berat D2O membeku beda, es mengapung, dan uap membakar.";
 
-const outDir = process.env.MAKEFUN_OUTPUT_DIR ?? "output";
-mkdirSync(outDir, { recursive: true });
-const target = join(outDir, "entry.txt");
+const folder = process.env.MAKEFUN_OUTPUT_DIR ?? "output";
+mkdirSync(folder, { recursive: true });
+const destination = join(folder, "entry.txt");
+writeFileSync(destination, VERDICT, "utf8");
 
-writeFileSync(target, LINE, "utf8");
+function audit(path: string): string {
+  const raw = readFileSync(path);
+  const decoded = raw.toString("utf8");
+  const problems: string[] = [];
 
-const bytes = readFileSync(target);
-const text = bytes.toString("utf8");
-if (text.length < 1 || text.length > 140) {
-  throw new Error(`gate: length ${text.length} outside 1-140`);
-}
-if (bytes.length !== text.length) {
-  throw new Error("gate: non-ASCII bytes present");
-}
-for (const byte of bytes) {
-  if (byte < 0x20 || byte > 0x7e) {
-    throw new Error(`gate: byte 0x${byte.toString(16)} is not printable ASCII`);
+  if (decoded.length < 1 || decoded.length > 140) {
+    problems.push(`length ${decoded.length} is outside the 1-140 window`);
   }
+  if (raw.length !== decoded.length) {
+    problems.push("multi-byte characters detected; ASCII only");
+  }
+  for (const b of raw) {
+    if (b < 0x20 || b > 0x7e) {
+      problems.push(`byte 0x${b.toString(16)} is not printable ASCII`);
+      break;
+    }
+  }
+  if (decoded.includes("\n") || decoded.includes("\r")) {
+    problems.push("line terminator found; the verdict must be a single line");
+  }
+  if (decoded.trim().length === 0) {
+    problems.push("verdict is empty or whitespace only");
+  }
+  if (!raw.equals(Buffer.from(VERDICT, "utf8"))) {
+    problems.push("file content does not match the intended verdict");
+  }
+  if (problems.length > 0) {
+    throw new Error(`gate audit failed: ${problems.join("; ")}`);
+  }
+  return decoded;
 }
-if (/[\n\r]/.test(text)) {
-  throw new Error("gate: entry must be a single line with no newline");
-}
-if (text.trim() === "") {
-  throw new Error("gate: entry is only whitespace");
-}
-if (!bytes.equals(Buffer.from(LINE, "utf8"))) {
-  throw new Error("verify: file bytes differ from the entry line");
-}
-console.log(`ok ${text.length} chars, ${bytes.length} bytes: ${text}`);
+
+const confirmed = audit(destination);
+console.log(`verdict ok (${confirmed.length} chars): ${confirmed}`);
